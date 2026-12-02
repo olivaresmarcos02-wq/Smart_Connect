@@ -9,6 +9,16 @@ class Equipment(models.Model):
 
 
 class Usuario(models.Model):
+    ADMINISTRADOR = "ADMINISTRADOR"
+    RESIDENTE = "RESIDENTE"
+    TRABAJADOR = "TRABAJADOR"
+
+    ROLES = [
+        (ADMINISTRADOR, "Administrador"),
+        (RESIDENTE, "Residente"),
+        (TRABAJADOR, "Trabajador"),
+    ]
+
     cuenta = models.OneToOneField(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -21,6 +31,11 @@ class Usuario(models.Model):
     telefono = models.CharField(max_length=20)
     correo = models.EmailField(unique=True)
     estado = models.BooleanField(default=True)
+    rol = models.CharField(
+        max_length=20,
+        choices=ROLES,
+        default=RESIDENTE
+    )
 
     def __str__(self):
         return f"{self.nombre} {self.apellido}"
@@ -69,6 +84,7 @@ class PuntoAcceso(models.Model):
     nombre = models.CharField(max_length=100)
     hora_desde = models.TimeField()
     hora_hasta = models.TimeField()
+    estado = models.BooleanField(default=True)
 
     def __str__(self):
         return self.nombre
@@ -108,3 +124,88 @@ class Residente(models.Model):
 
     def __str__(self):
         return f"{self.usuario} - {self.vivienda}"
+
+class Credencial(models.Model):
+    terreno = models.ForeignKey(
+        Terreno,
+        on_delete=models.PROTECT
+    )
+
+    usuario = models.ForeignKey(
+        Usuario,
+        on_delete=models.PROTECT
+    )
+
+    uid_rfid = models.CharField(
+        max_length=50,
+        unique=True
+    )
+
+    estado = models.BooleanField(default=True)
+
+    def __str__(self):
+        return self.uid_rfid
+
+class AutorizacionAcceso(models.Model):
+    usuario = models.ForeignKey(
+        Usuario,
+        on_delete=models.PROTECT
+    )
+
+    acceso = models.ForeignKey(
+        PuntoAcceso,
+        on_delete=models.PROTECT
+    )
+
+    estado = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["usuario", "acceso"],
+                name="autorizacion_unica_usuario_acceso"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.usuario} - {self.acceso}"
+
+class RegistroAcceso(models.Model):
+    RESULTADOS = [
+        ("permitido", "Permitido"),
+        ("denegado", "Denegado"),
+    ]
+
+    usuario = models.ForeignKey(
+        Usuario,
+        on_delete=models.PROTECT
+    )
+
+    credencial = models.ForeignKey(
+        Credencial,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True
+    )
+
+    acceso = models.ForeignKey(
+        PuntoAcceso,
+        on_delete=models.PROTECT
+    )
+
+    fecha_hora = models.DateTimeField(auto_now_add=True)
+
+    medio_acceso = models.CharField(
+        max_length=30,
+        default="API"
+    )
+
+    resultado = models.CharField(
+        max_length=10,
+        choices=RESULTADOS
+    )
+
+    motivo = models.CharField(max_length=255)
+
+    def __str__(self):
+        return f"{self.usuario} - {self.acceso} - {self.resultado}"

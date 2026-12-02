@@ -6,7 +6,8 @@ from .models import (
     Terreno,
     Vivienda,
     PuntoAcceso,
-    Residente
+    Residente,
+    Credencial, AutorizacionAcceso, RegistroAcceso,
 )
 
 
@@ -19,32 +20,32 @@ class EquipmentSerializer(serializers.ModelSerializer):
 class UsuarioSerializer(serializers.ModelSerializer):
     class Meta:
         model = Usuario
-        fields = "__all__"
+        exclude = ["id"]
         read_only_fields = ("cuenta",)
 
 
 class TerrenoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Terreno
-        fields = "__all__"
+        exclude = ["id"]
 
 
 class ViviendaSerializer(serializers.ModelSerializer):
     class Meta:
         model = Vivienda
-        fields = "__all__"
+        exclude = ["id"]
 
 
 class PuntoAccesoSerializer(serializers.ModelSerializer):
     class Meta:
         model = PuntoAcceso
-        fields = "__all__"
+        exclude = ["id"]
 
 
 class ResidenteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Residente
-        fields = "__all__"
+        exclude = ["id"]
         validators = []
 
     def validate(self, attrs):
@@ -65,3 +66,29 @@ class ResidenteSerializer(serializers.ModelSerializer):
             )
 
         return attrs
+
+class CredencialSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Credencial
+        fields = "__all__"
+
+
+class AutorizacionAccesoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AutorizacionAcceso
+        fields = "__all__"
+
+
+class RegistroAccesoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RegistroAcceso
+        fields = "__all__"
+        read_only_fields = (
+            "id",
+            "usuario",
+            "credencial",
+            "fecha_hora",
+            "medio_acceso",
+            "resultado",
+            "motivo",
+        )

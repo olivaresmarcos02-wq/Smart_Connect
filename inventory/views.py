@@ -1,9 +1,11 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
+from django.core.exceptions import ValidationError as DjangoValidationError
+
 
 from rest_framework import mixins
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError, NotFound
 from rest_framework.viewsets import ModelViewSet, GenericViewSet
 
 from .models import (
@@ -12,7 +14,7 @@ from .models import (
     Terreno,
     Vivienda,
     PuntoAcceso,
-    Residente
+    Residente,RegistroAcceso, AutorizacionAcceso,
 )
 
 from .serializers import (
@@ -21,9 +23,9 @@ from .serializers import (
     TerrenoSerializer,
     ViviendaSerializer,
     PuntoAccesoSerializer,
-    ResidenteSerializer
+    ResidenteSerializer,
+    RegistroAccesoSerializer,
 )
-
 
 def persona(request):
     return Usuario.objects.filter(
@@ -67,6 +69,7 @@ def viviendas_visibles(request):
         Q(pk__in=viviendas_administradas(request)) |
         Q(residente__usuario=p)
     ).distinct()
+
 
 
 class EquipmentViewSet(ModelViewSet):
@@ -258,3 +261,102 @@ class ResidenteViewSet(
             raise ValidationError(
                 "No se pudo guardar la asignación: compruebe que no esté duplicada."
             )
+
+
+
+class RegistroAccesoViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    GenericViewSet
+):
+    queryset = RegistroAcceso.objects.all()
+    serializer_class = RegistroAccesoSerializer
+    
+
+    def perform_create(self, serializer):
+        usuario = persona(self.request)
+
+        if usuario is None:
+            raise PermissionDenied(
+                "No tiene una persona activa asociada."
+            )
+
+        acceso = serializer.validated_data["acceso"]
+
+        autorizado = AutorizacionAcceso.objects.filter(
+            usuario=usuario,
+            acceso=acceso,
+            estado=True
+        ).exists()
+
+        if not acceso.estado:
+            resultado = "denegado"
+            motivo = "Punto de acceso deshabilitado."
+
+        elif not acceso.terreno.estado:
+            resultado = "denegado"
+            motivo = "Terreno deshabilitado."
+
+        elif not autorizado:
+            resultado = "denegado"
+            motivo = "No tiene autorización para este acceso."
+
+        else:
+            resultado = "permitido"
+            motivo = "Autorización vigente."
+
+        serializer.save(
+            usuario=usuario,
+            resultado=resultado,
+            motivo=motivo,
+            medio_acceso="API"
+        )
+    def create(self, request, *args, **kwargs):
+        acceso_id = request.data.get("acceso")
+
+        if acceso_id is not None:
+            try:
+                existe = PuntoAcceso.objects.filter(
+                    pk=acceso_id
+                ).exists()
+            except (ValueError, TypeError):
+                existe = True
+
+            if not existe:
+                raise NotFound("El punto de acceso no existe.")
+
+        return super().create(request, *args, **kwargs)
+        
+    def get_queryset(self):
+        usuario = persona(self.request)
+
+        if usuario is None:
+            return RegistroAcceso.objects.none()
+
+        queryset = RegistroAcceso.objects.filter(
+            Q(usuario=usuario) |
+            Q(acceso__terreno__administradores=usuario)
+        ).distinct()
+
+        params = self.request.query_params
+
+        filtros = {
+            "persona": "usuario_id",
+            "acceso": "acceso_id",
+            "resultado": "resultado",
+            "desde": "fecha_hora__date__gte",
+            "hasta": "fecha_hora__date__lte",
+        }
+
+        try:
+            for parametro, campo in filtros.items():
+                valor = params.get(parametro)
+
+                if valor:
+                    queryset = queryset.filter(**{campo: valor})
+
+        except (ValueError, DjangoValidationError):
+            raise ValidationError("Filtro inválido.")
+
+        return queryset.order_by("-fecha_hora", "-id")

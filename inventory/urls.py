@@ -25,6 +25,7 @@ router.register("viviendas", ViviendaViewSet)
 router.register("puntos-acceso", PuntoAccesoViewSet)
 router.register("residentes", ResidenteViewSet)
 
+
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/", include(router.urls)),

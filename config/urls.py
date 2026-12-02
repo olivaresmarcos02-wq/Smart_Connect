@@ -13,7 +13,7 @@ from inventory.views import (
     TerrenoViewSet,
     ViviendaViewSet,
     PuntoAccesoViewSet,
-    ResidenteViewSet
+    ResidenteViewSet,RegistroAccesoViewSet
 )
 
 router = DefaultRouter()
@@ -24,6 +24,7 @@ router.register("terrenos", TerrenoViewSet)
 router.register("viviendas", ViviendaViewSet)
 router.register("puntos-acceso", PuntoAccesoViewSet)
 router.register("residentes", ResidenteViewSet)
+router.register("intentos-acceso", RegistroAccesoViewSet)
 
 urlpatterns = [
     path("admin/", admin.site.urls),

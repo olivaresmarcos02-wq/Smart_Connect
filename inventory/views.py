@@ -327,17 +327,21 @@ class RegistroAccesoViewSet(
                 raise NotFound("El punto de acceso no existe.")
 
         return super().create(request, *args, **kwargs)
-        
+
     def get_queryset(self):
-        usuario = persona(self.request)
+        if self.request.user.is_superuser:
+            queryset = RegistroAcceso.objects.all()
 
-        if usuario is None:
-            return RegistroAcceso.objects.none()
+        else:
+            usuario = persona(self.request)
 
-        queryset = RegistroAcceso.objects.filter(
-            Q(usuario=usuario) |
-            Q(acceso__terreno__administradores=usuario)
-        ).distinct()
+            if usuario is None:
+                return RegistroAcceso.objects.none()
+
+            queryset = RegistroAcceso.objects.filter(
+                Q(usuario=usuario) |
+                Q(acceso__terreno__administradores=usuario)
+            ).distinct()
 
         params = self.request.query_params
 

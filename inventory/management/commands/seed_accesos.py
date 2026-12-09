@@ -1,6 +1,10 @@
 from django.core.management.base import BaseCommand
 from django.contrib.auth import get_user_model
 from django.db import transaction
+import os
+from django.contrib.auth.hashers import make_password
+from django.contrib.auth.models import User
+from inventory.models import LectorRFID
 
 from inventory.models import (
     Usuario,
@@ -149,4 +153,101 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS("Semillas de acceso funcionando")
+        )
+            # Propietario administrador autorizado para invitaciones
+        Residente.objects.filter(
+            usuario=residente,
+            vivienda=vivienda
+        ).update(
+            rol_residente="PROPIETARIO_ADMIN"
+        )
+        # Terreno de demostración
+        terreno_demo = terreno
+        acceso_demo = acceso
+
+        # Segunda puerta del mismo terreno
+        segundo_acceso, _ = PuntoAcceso.objects.get_or_create(
+            terreno=terreno_demo,
+            nombre="Puerta peatonal demo",
+            defaults={
+                "hora_desde": acceso_demo.hora_desde,
+                "hora_hasta": acceso_demo.hora_hasta,
+                "estado": True
+            }
+        )
+
+        AutorizacionAcceso.objects.get_or_create(
+            usuario=residente,
+            acceso=segundo_acceso,
+            defaults={"estado": False}
+        )
+
+        for numero in range(1, 13):
+            RegistroAcceso.objects.get_or_create(
+                usuario=residente,
+                acceso=acceso_demo,
+                medio_acceso="movil",
+                motivo=f"Semilla demo {numero:02d}",
+                defaults={
+                    "resultado": "permitido"
+                }
+            )
+
+        # Cuenta de operador
+        cuenta_operador, creada = User.objects.get_or_create(
+            username="operador_demo"
+        )
+
+        if creada:
+            cuenta_operador.set_password(
+                os.environ.get(
+                    "DEMO_PASSWORD",
+                    "SmartDemo2026!"
+                )
+            )
+            cuenta_operador.save()
+
+        operador, _ = Usuario.objects.update_or_create(
+            rut="90000005-7",
+            defaults={
+                "cuenta": cuenta_operador,
+                "nombre": "Operador",
+                "apellido": "Demo",
+                "telefono": "900000000",
+                "correo": "operador_demo@example.com",
+                "estado": True,
+                "rol": Usuario.OPERADOR
+            }
+        )
+
+        terreno_demo.operadores.add(operador)
+
+        # Lector RFID simulado
+        LectorRFID.objects.get_or_create(
+            identificador="LECTOR-001",
+            defaults={
+                "nombre": "Lector principal",
+                "acceso": acceso_demo,
+                "clave_hash": make_password(
+                    os.environ.get(
+                        "DEMO_LECTOR_CLAVE",
+                        "LectorDemo2026!"
+                    )
+                ),
+                "estado": True
+            }
+        )
+
+        self.stdout.write(
+            self.style.SUCCESS(
+                "Escenarios finales preparados correctamente."
+            )
+        )
+
+        self.stdout.write(
+            f"Primer acceso: {acceso_demo.pk}"
+        )
+
+        self.stdout.write(
+            f"Segundo acceso: {segundo_acceso.pk}"
         )

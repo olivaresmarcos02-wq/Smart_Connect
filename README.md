@@ -4,7 +4,7 @@
 
 SmartConnect es un sistema de gestión de terrenos, viviendas, usuarios y puntos de acceso desarrollado mediante una API REST.
 
-El sistema permite administrar registros, asignar residentes a viviendas y controlar los permisos de los usuarios mediante autenticación JWT.
+El sistema permite administrar registros, asignar residentes a viviendas y controlar los permisos de los usuarios mediante autenticación JWT, gestionar autorizaciones por punto de acceso y registrar intentos permitidos y denegados.
 
 ## Tecnologías utilizadas
 
@@ -30,7 +30,11 @@ El sistema permite administrar registros, asignar residentes a viviendas y contr
 - Control de permisos por terreno y vivienda.
 - Protección de registros con relaciones existentes.
 - Administración de datos mediante Django Admin.
-- Pruebas automatizadas y manuales mediante Apidog.
+- Pruebas automatizadas del avance anterior y pruebas manuales mediante Apidog.
+- Credenciales RFID y autorizaciones por usuario y punto de acceso.
+- Registro de intentos de acceso mediante JWT.
+- Historial con permisos, filtros, orden descendente y paginación global.
+- Semillas reproducibles para las cuatro tablas maestras y escenarios de acceso.
 
 ## Instalación del proyecto
 
@@ -91,7 +95,16 @@ Ingresar el nombre de usuario, correo electrónico y contraseña solicitados.
 python manage.py check
 ```
 
-### 8. Iniciar el servidor
+### 8. Cargar datos de prueba
+
+```bash
+python manage.py seed
+python manage.py seed_accesos
+```
+
+Ejecutar en ese orden. El primer comando genera 100 registros ficticios por cada tabla maestra (Usuario, Terreno, Vivienda y PuntoAcceso); el segundo crea cuentas y relaciones para los escenarios de acceso. Ambos pueden repetirse sin duplicar los registros de prueba. Se conservan los datos existentes.
+
+### 9. Iniciar el servidor
 
 ```bash
 python manage.py runserver
@@ -117,6 +130,12 @@ Smart_Connect/
 │   └── wsgi.py
 ├── inventory/
 │   ├── migrations/
+│   ├── management/
+│   │   ├── __init__.py
+│   │   └── commands/
+│   │       ├── __init__.py
+│   │       ├── seed.py
+│   │       └── seed_accesos.py
 │   ├── admin.py
 │   ├── apps.py
 │   ├── models.py
@@ -139,6 +158,11 @@ Smart_Connect/
 | PuntoAcceso | Representa una entrada asociada a un terreno y sus horarios. |
 | Residente | Relaciona un usuario con una vivienda y su tipo de participación. |
 | Equipment | Modelo de equipos conservado del avance anterior. |
+| Credencial | Vincula un código RFID único con un usuario y un terreno. |
+| AutorizacionAcceso | Vincula un usuario con un punto de acceso y su estado de autorización. |
+| RegistroAcceso | Guarda usuario, acceso, credencial opcional, fecha, medio, resultado y motivo. |
+
+Un terreno puede tener varios administradores y un usuario puede administrar varios terrenos (N:M). La autorización es independiente de la credencial y no requiere una vivienda. El diagrama ER actualizado debe acompañar la entrega.
 
 
 ## Endpoints de la API REST
@@ -151,6 +175,7 @@ Smart_Connect/
 | Puntos de acceso | /api/puntos-acceso/ |
 | Residentes | /api/residentes/ |
 | Equipos | /api/equipos/ |
+| Intentos de acceso e historial | /api/intentos-acceso/ |
 | Login JWT | /api/token/ |
 | Renovación JWT | /api/token/refresh/ |
 
@@ -167,6 +192,8 @@ Smart_Connect/
 Los cuatro CRUD maestros permiten utilizar estos métodos según los permisos del usuario autenticado.
 
 El recurso Residentes permite listar, consultar y crear asignaciones mediante la API.
+
+El recurso Intentos de acceso permite POST para registrar intentos y GET para consultar el historial o un registro específico. No admite PUT, PATCH ni DELETE. Credenciales y autorizaciones se gestionan mediante Django Admin y las semillas; no se documentan rutas CRUD independientes para ellas.
 
 Para consultar un registro específico se debe agregar su identificador al endpoint.
 
@@ -246,6 +273,18 @@ El sistema controla las operaciones según la cuenta autenticada y sus relacione
 - Consultar todos los terrenos y viviendas.
 - Asignar residentes.
 - Conceder el tipo de participación Propietario administrador.
+- El superusuario (`is_superuser`) puede consultar el historial global.
+
+### Administrador de terreno
+
+- Consultar los intentos de los terrenos asignados y sus propios intentos.
+- No puede consultar intentos ajenos a su alcance.
+
+### Residente y trabajador
+
+- Registrar intentos y consultar su propio historial.
+- El trabajador puede recibir autorización sin vivienda asociada.
+- El rol general de Usuario no concede por sí solo permisos de acceso; se utilizan las relaciones y autorizaciones existentes.
 
 ### Propietario administrador
 
@@ -288,7 +327,8 @@ POST /api/usuarios/
     "apellido": "Gonzalez",
     "telefono": "+56912345678",
     "correo": "pedro@example.com",
-    "estado": true
+    "estado": true,
+    "rol": "RESIDENTE"
 }
 ```
 
@@ -331,7 +371,8 @@ POST /api/puntos-acceso/
     "terreno": 1,
     "nombre": "Entrada principal",
     "hora_desde": "08:00",
-    "hora_hasta": "22:00"
+    "hora_hasta": "22:00",
+    "estado": true
 }
 ```
 
@@ -339,7 +380,7 @@ Los identificadores utilizados en los ejemplos deben reemplazarse por los corres
 
 ## Operación del negocio
 
-La operación principal del negocio implementada en este avance consiste en asignar una persona a una vivienda mediante el modelo Residente.
+La operación de asignación de una persona a una vivienda mediante el modelo Residente se conserva del avance anterior. En este avance se incorpora además el registro de intentos de acceso.
 
 Los tipos de participación disponibles son:
 
@@ -370,47 +411,67 @@ POST /api/residentes/
 - No se permite asignar dos veces a la misma persona a una misma vivienda.
 - Un arrendatario no puede realizar asignaciones si no tiene funciones administrativas.
 - Los propietarios administradores no pueden asignar residentes fuera de su alcance.
-- Las operaciones rechazadas no deben generar registros en la base de datos.
+- Las asignaciones de residentes rechazadas no deben generar registros en la base de datos. Los intentos de acceso válidos pero denegados sí se registran.
 - No se permite eliminar registros cuando existen relaciones protegidas.
+
+## Registro de intentos de acceso
+
+```http
+POST /api/intentos-acceso/
+```
+
+Enviar el Bearer Token de una cuenta vinculada a una persona activa y el siguiente Body JSON:
+
+```json
+{
+    "acceso": 1
+}
+```
+
+El servidor identifica a la persona mediante `request.user`, comprueba el estado del punto de acceso y del terreno y verifica si existe una autorización activa para esa persona y acceso. Genera la fecha, el resultado y el motivo sin confiar en valores enviados por el cliente. Tanto los intentos permitidos como los denegados se guardan y devuelven HTTP 201. Un acceso inexistente devuelve 404; una solicitud inválida, 400; y una solicitud sin token, 401. Una cuenta sin persona activa vinculada no puede registrar intentos (403).
+
+La apertura es simulada: un resultado permitido no demuestra la apertura de un dispositivo físico. En las pruebas JWT la credencial puede ser nula y el medio es API.
+
+## Historial, filtros y paginación
+
+```http
+GET /api/intentos-acceso/
+GET /api/intentos-acceso/?resultado=denegado
+GET /api/intentos-acceso/?persona=103
+GET /api/intentos-acceso/?acceso=1
+GET /api/intentos-acceso/?desde=2026-12-01&hasta=2026-12-03
+GET /api/intentos-acceso/?persona=103&resultado=permitido
+GET /api/intentos-acceso/?page=2
+```
+
+Los identificadores son ejemplos y deben adaptarse a la base de datos. Los filtros se aplican después de limitar los registros según los permisos. El residente y el trabajador consultan sus propios intentos; el administrador de terreno consulta los de sus terrenos y los propios; el superusuario consulta todos. Ser propietario administrador de una vivienda no concede acceso al historial completo del terreno.
+
+El historial se ordena por `-fecha_hora` y `-id`. La paginación global muestra hasta 10 registros por página en los listados de la API. La respuesta incluye `count`, `next`, `previous` y `results`. Para acceder a la segunda página deben existir al menos 11 registros visibles tras aplicar los filtros.
 
 ## Preparación de datos de prueba
 
-Los datos iniciales pueden ingresarse mediante Django Admin.
+```bash
+python manage.py seed
+python manage.py seed_accesos
+```
 
-### Cuentas de autenticación
+| Tabla maestra | Registros generados |
+| --- | ---: |
+| Usuario | 100 |
+| Terreno | 100 |
+| Vivienda | 100 |
+| PuntoAcceso | 100 |
 
-| Cuenta | Tipo |
-| --- | --- |
-| Administrador | Cuenta con permiso staff |
-| propietario | Cuenta normal |
-| arrendatario | Cuenta normal |
+El segundo comando crea los siguientes escenarios locales:
 
-### Usuarios de prueba
-
-| Nombre | Apellido | Cuenta vinculada |
+| Cuenta de prueba | Contraseña local | Escenario |
 | --- | --- | --- |
-| Carlos | Pérez | propietario |
-| María | González | arrendatario |
+| residente_demo | SmartDemo2026! | Residente propietario autorizado |
+| sin_permiso_demo | SmartDemo2026! | Residente arrendatario sin autorización |
+| trabajador_demo | SmartDemo2026! | Trabajador autorizado sin vivienda |
+| administrador_demo | SmartDemo2026! | Administrador del terreno asignado |
 
-### Terrenos de prueba
-
-| Nombre | Administrador |
-| --- | --- |
-| Condominio Norte | Carlos Pérez |
-| Condominio Sur | Sin Carlos como administrador |
-
-### Viviendas de prueba
-
-| Número | Terreno |
-| --- | --- |
-| 101 | Condominio Norte |
-| 201 | Condominio Sur |
-
-Durante las pruebas, Carlos asignará a María como arrendataria de la vivienda 101.
-
-Posteriormente se comprobará que Carlos no pueda asignar residentes en la vivienda 201 y que María no tenga autorización para realizar asignaciones.
-
-Todos los datos utilizados deben ser ficticios.
+La contraseña es ficticia y exclusivamente para desarrollo local. El superusuario se crea por separado con `createsuperuser`. El comando `seed_accesos` informa el ID del terreno y del acceso de prueba; utilizar esos identificadores en Apidog. En la instalación utilizada para las pruebas ambos fueron 1. Las semillas de acceso no generan intentos automáticamente.
 
 ## Pruebas automatizadas
 
@@ -432,7 +493,7 @@ inventory/tests.py
 | test_asignacion | Comprueba las asignaciones válidas, duplicados y permisos. |
 | test_jwt | Comprueba la autenticación, acceso protegido y renovación de tokens. |
 
-Durante el desarrollo se aprobaron las tres pruebas automatizadas.
+Durante el avance anterior se reportó la aprobación de las tres pruebas automatizadas. Este resultado histórico no acredita una nueva ejecución después de incorporar el control de accesos.
 
 Resultado obtenido:
 
@@ -477,17 +538,36 @@ Se realizaron pruebas manuales para comprobar el funcionamiento de los siguiente
 - Rechazo de operaciones sin autorización.
 - Filtrado de viviendas según los permisos del usuario.
 
+### Criterio 4: Semillas, intentos e historial (Clase 4)
+
+| Comprobación | Resultado observado o confirmado |
+| --- | --- |
+| Segunda ejecución de seed | 0 nuevos y 100 reutilizados por cada tabla maestra |
+| Repetición de seed_accesos | Cantidades estables: 4 usuarios demo, 4 residentes totales, 2 credenciales, 3 autorizaciones y 12 intentos |
+| Residente autorizado | 201, permitido |
+| Residente sin autorización | 201, denegado |
+| Trabajador autorizado sin vivienda | 201, permitido |
+| Sin token e historial propio | Rechazo 401 y consulta limitada al usuario |
+| Historial del administrador de terreno | Consulta de los intentos del terreno asignado |
+| Filtros por resultado, persona, acceso y fechas | Resultados esperados; combinación básica comprobada |
+| Orden del historial | Más reciente primero |
+| Paginación | Segunda página con un registro en la prueba de 11 intentos visibles |
+| Restricción por terreno | 200 con count 0 al consultar el acceso 2 desde el administrador del terreno 1 |
+
+Para reproducir las pruebas, obtener un token con cada cuenta local, enviar el POST de intento de acceso y consultar el historial con GET. Para demostrar dos páginas, generar al menos 11 intentos visibles para el administrador. Los registros de prueba creados directamente para paginación no sustituyen las pruebas de autorización por API. Guardar la colección de Apidog sin tokens ni credenciales reales.
+
 ## Códigos de respuesta HTTP
 
 | Código | Descripción |
 | --- | --- |
 | 200 OK | Consulta, modificación o autenticación exitosa. |
-| 201 Created | Registro creado correctamente. |
+| 201 Created | Registro creado correctamente, incluido un intento denegado registrado. |
 | 204 No Content | Registro eliminado correctamente. |
 | 400 Bad Request | Datos incorrectos o incumplimiento de una regla del negocio. |
 | 401 Unauthorized | Autenticación inexistente o token inválido. |
 | 403 Forbidden | Usuario autenticado sin autorización. |
-| 404 Not Found | Registro o recurso inexistente. |
+| 404 Not Found | Registro, recurso o página inexistente. |
+| 405 Method Not Allowed | Método HTTP no permitido. |
 
 ## Base de datos
 
@@ -515,22 +595,11 @@ db.sqlite3
 
 Las migraciones de Django se mantienen en el repositorio para permitir la instalación del proyecto en otros equipos.
 
-## Alcance del segundo avance
+## Alcance del avance actual (Clase 4)
 
-El segundo avance contempla:
+Se mantienen los cuatro CRUD maestros, la asignación de residentes, la autenticación JWT y las restricciones del avance anterior. Se incorporan semillas reproducibles, credenciales RFID como datos, autorizaciones activas por punto de acceso, registro persistente de intentos permitidos y denegados e historial con filtros, paginación y permisos.
 
-- Cuatro CRUD maestros integrados.
-- Una operación del negocio.
-- Autenticación JWT.
-- Control de permisos.
-- Validación de relaciones.
-- Persistencia de datos.
-- Pruebas automatizadas.
-- Pruebas manuales mediante Apidog.
-
-La implementación de credenciales RFID y registros de acceso físico queda fuera del alcance de este avance.
-
-Los horarios de los puntos de acceso se almacenan, pero todavía no se utilizan para autorizar o rechazar accesos físicos.
+No se implementa la apertura física de una barrera ni la lectura RFID real mediante este endpoint. Los horarios se almacenan, pero no intervienen en la decisión de acceso de la operación JWT actual.
 
 ## Consideraciones de seguridad
 
